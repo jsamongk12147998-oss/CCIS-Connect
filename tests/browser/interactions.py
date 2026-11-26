@@ -1,0 +1,103 @@
+import sys; sys.path.insert(0,'/tmp')
+from ui_test import route, ok, login, measure, results, BASE
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    b=p.chromium.launch()
+    ctx=b.new_context(viewport={"width":1440,"height":900}); pg=login(ctx)
+    pg.goto(BASE+"/feed.php"); pg.wait_for_load_state("networkidle")
+    print("== Search interactions (desktop)")
+    reqs=[]; pg.on("request",lambda r: reqs.append(r.url) if "/api/search.php" in r.url else None)
+    bell0=measure(pg)["bell"]
+    pg.click("#gsq"); pg.keyboard.type("juan",delay=40); pg.wait_for_selector("#gsug:not([hidden]) .gs-opt",timeout=4000)
+    ok("suggestions listbox opens with options", pg.locator("#gsug .gs-opt").count()>=1)
+    ok("debounced: 4 keystrokes -> 1 API request", len(reqs)==1, reqs)
+    ok("input exposes combobox state", pg.get_attribute("#gsq","aria-expanded")=="true")
+    ok("matching term highlighted with <mark>", pg.locator("#gsug .gs-opt mark").count()>=1)
+    pg.screenshot(path="/tmp/shots/suggestions_1440.png",clip={"x":232,"y":0,"width":900,"height":300})
+    sb=pg.evaluate("(()=>{const r=document.getElementById('gsug').getBoundingClientRect();const s=document.getElementById('gsearch').getBoundingClientRect();return {l:r.left-s.left,w:r.width-s.width,top:r.top-s.bottom}})()")
+    ok("suggestion panel aligned to field edges, just below it", abs(sb["l"])<=0.5 and abs(sb["w"])<=0.5 and 0<=sb["top"]<=10, sb)
+    pg.keyboard.press("ArrowDown"); 
+    ok("ArrowDown selects first option (aria-selected + activedescendant)", pg.get_attribute("#gsug .gs-opt","aria-selected")=="true" and pg.get_attribute("#gsq","aria-activedescendant")=="gso0")
+    pg.keyboard.press("Escape")
+    ok("Escape closes suggestions, keeps text", pg.is_hidden("#gsug") and pg.input_value("#gsq")=="juan")
+    pg.keyboard.press("Escape")
+    ok("second Escape clears the field", pg.input_value("#gsq")=="" and pg.is_hidden("#gsclr"))
+    pg.keyboard.type("maria"); ok("clear (x) button appears when typing", pg.is_visible("#gsclr"))
+    pg.click("#gsclr"); ok("clear button empties field and keeps focus", pg.input_value("#gsq")=="" and pg.evaluate("document.activeElement.id")=="gsq")
+    pg.fill("#gsq","a"); pg.wait_for_timeout(600)
+    ok("1-character query shows minimum-length message", "at least 2" in pg.inner_text("#gsug"))
+    pg.fill("#gsq","zzzzqqq"); pg.wait_for_selector("#gsug .gs-msg:has-text('No matches')",timeout=4000); ok("empty state shown for no matches", True)
+    pg.fill("#gsq","juan"); pg.wait_for_selector("#gsug .gs-opt"); pg.keyboard.press("ArrowDown"); 
+    with pg.expect_navigation(): pg.keyboard.press("Enter")
+    ok("Enter on highlighted suggestion opens its profile", "/profile.php?id=" in pg.url, pg.url)
+    pg.goto(BASE+"/feed.php"); pg.click("#gsq"); pg.keyboard.type("research")
+    with pg.expect_navigation(): pg.keyboard.press("Enter")
+    ok("Enter without selection submits to search.php?q=", "/search.php?q=research" in pg.url, pg.url)
+    ok("query preserved in toolbar after submit", pg.input_value("#gsq")=="research")
+    pg.click("a:has-text('Faculty'):visible >> nth=0") if pg.locator(".sr-tabs a:has-text('Faculty')").count() else None
+    pg.goto(BASE+"/search.php?q=research&sort=newest"); 
+    pg.click(".sr-tabs a:has-text('Events')"); 
+    ok("switching category keeps query + sort", "q=research" in pg.url and "cat=events" in pg.url and "sort=newest" in pg.url, pg.url)
+    ok("'/' shortcut focuses search", (pg.keyboard.press("Escape") or True) and (pg.locator(".pghead h1").click() or True) and (pg.keyboard.press("/") or True) and pg.evaluate("document.activeElement.id")=="gsq")
+    pg.screenshot(path="/tmp/shots/search_page.png",full_page=False)
+
+    print("== Focus indicators")
+    pg.goto(BASE+"/feed.php"); pg.focus("#gsq"); pg.wait_for_timeout(400)
+    ok("search shows visible focus ring", "rgba(15, 157, 117" in pg.evaluate("getComputedStyle(document.getElementById('gsearch')).boxShadow"))
+    pg.keyboard.press("Tab"); pg.keyboard.press("Tab")  # to Create
+    pg.focus("#nbtn"); pg.keyboard.press("Shift+Tab"); pg.keyboard.press("Tab")
+    ok("bell keyboard focus has outline", pg.evaluate("getComputedStyle(document.activeElement).outlineStyle")!="none" and pg.evaluate("document.activeElement.id")=="nbtn")
+
+    print("== Create / notification / account dropdowns (desktop)")
+    for sel,name in [("#cbtn","Create"),("#nbtn","Notifications"),("#abtn","Account")]:
+        pg.click(sel); pg.wait_for_timeout(250)
+        menu=pg.locator(f"{sel} ~ .dropdown-menu")
+        bb=menu.bounding_box(); tb=pg.locator(sel).bounding_box()
+        ok(f"{name} menu visible and fully inside viewport", bb and bb["x"]>=0 and bb["x"]+bb["width"]<=1440 and bb["y"]+bb["height"]<=900, bb)
+        ok(f"{name} menu right-aligned to its trigger", abs((bb["x"]+bb["width"])-(tb["x"]+tb["width"]))<=8, (bb["x"]+bb["width"],tb["x"]+tb["width"]))
+        ok(f"{name} menu opens below trigger (no overlap)", bb["y"]>=tb["y"]+tb["height"]-1)
+        if sel=="#cbtn":
+            hs=pg.eval_on_selector_all("#cbtn ~ .dropdown-menu .dropdown-item","e=>e.map(x=>x.getBoundingClientRect().height)")
+            ok("Create items are >=40px tall (touch friendly)", min(hs)>=40, hs); 
+            pg.screenshot(path="/tmp/shots/create_menu.png",clip={"x":900,"y":0,"width":540,"height":260})
+        if sel=="#nbtn": pg.screenshot(path="/tmp/shots/notif_menu.png",clip={"x":900,"y":0,"width":540,"height":560})
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+        ok(f"{name} menu closes on Escape", not menu.is_visible())
+        pg.click(sel); pg.mouse.click(600,600); pg.wait_for_timeout(200)
+        ok(f"{name} menu closes on outside click", not menu.is_visible())
+    pg.click("#cbtn"); pg.click("#nbtn"); pg.wait_for_timeout(200)
+    ok("opening one menu closes the other", not pg.locator("#cbtn ~ .dropdown-menu").is_visible())
+    pg.keyboard.press("Escape")
+
+    print("== Notification badge")
+    pg.goto(BASE+"/feed.php"); pg.wait_for_selector("#ncount:not([hidden])",timeout=5000)
+    m=measure(pg)
+    ok("badge visible with unread count", m["badge"] is not None and pg.inner_text("#ncount")=="2", pg.inner_text("#ncount"))
+    ok("badge does not change bell size (40x40)", round(m["bell"]["w"])==40 and round(m["bell"]["h"])==40)
+    bd=m["badge"]; bl=m["bell"]
+    ok("badge sits on the bell's top-right corner", bd["x"]>=bl["x"]+bl["w"]/2-0.5 and bd["y"]<bl["y"]+bl["h"]/2 and bd["r"]<=bl["r"]+3, (bd,bl))
+    pg.screenshot(path="/tmp/shots/badge.png",clip={"x":1100,"y":0,"width":340,"height":60})
+
+    print("== Mobile search + dropdowns (390px)")
+    pg.set_viewport_size({"width":390,"height":844}); pg.goto(BASE+"/feed.php"); pg.wait_for_load_state("networkidle")
+    ok("desktop search field hidden, icon shown at 390px", pg.is_hidden("#gsearch") and pg.is_visible("#gsopen"))
+    pg.click("#gsopen"); pg.wait_for_timeout(200)
+    m=measure(pg); 
+    ok("tapping search icon expands full-width field", pg.is_visible("#gsearch") and m["search"]["w"]>340, m["search"])
+    ok("search input focused after expand", pg.evaluate("document.activeElement.id")=="gsq")
+    ok("expanded search stays inside viewport / no overflow", m["search"]["r"]<=390 and m["overflow"]<=0)
+    pg.keyboard.type("juan"); pg.wait_for_selector("#gsug .gs-opt")
+    sb=pg.locator("#gsug").bounding_box(); ok("mobile suggestions inside viewport", sb["x"]>=0 and sb["x"]+sb["width"]<=390, sb)
+    pg.screenshot(path="/tmp/shots/mobile_search.png")
+    pg.click("#gsback"); pg.wait_for_timeout(200)
+    ok("back button collapses search", pg.is_hidden("#gsearch") and pg.is_visible("#gsopen"))
+    pg.click("#nbtn"); pg.wait_for_timeout(250); nb=pg.locator(".notif-menu").bounding_box()
+    ok("mobile notification panel fits viewport with margins", nb["x"]>=0 and nb["x"]+nb["width"]<=390 and nb["y"]+nb["height"]<=844, nb)
+    pg.screenshot(path="/tmp/shots/mobile_notif.png"); pg.keyboard.press("Escape")
+    pg.click("#cbtn"); pg.wait_for_timeout(200); cb=pg.locator("#cbtn ~ .dropdown-menu").bounding_box()
+    ok("mobile Create menu inside viewport", cb["x"]>=0 and cb["x"]+cb["width"]<=390, cb); pg.keyboard.press("Escape")
+    pg.set_viewport_size({"width":320,"height":640}); pg.goto(BASE+"/feed.php"); pg.click("#abtn"); pg.wait_for_timeout(250)
+    ab=pg.locator("#abtn ~ .dropdown-menu").bounding_box(); ok("320px account menu inside viewport", ab["x"]>=0 and ab["x"]+ab["width"]<=320, ab)
+    ok("320px no horizontal overflow with menu open", measure(pg)["overflow"]<=0)
+    b.close()
+passed=sum(1 for r in results if r[1]); print(f"\n{passed} passed, {len(results)-passed} failed")

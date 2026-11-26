@@ -1,190 +1,110 @@
-<?php
-
-declare(strict_types=1);
-
-require_once __DIR__ . '/../../config/database.php';
-require_once __DIR__ . '/../../includes/auth.php';
-require_once __DIR__ . '/../../includes/billing.php';
-require_once __DIR__ . '/../../services/PayMongoGateway.php';
-
-requireFaculty();
-
+<?php require '../../inc/paymongo.php';
+require_role('faculty');
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    http_response_code(405);
-    header('Allow: POST');
-    exit('Use POST to start a payment.');
+    go('/faculty/billing.php');
 }
-
-requireValidCsrfToken();
-
-if (!paymentGatewayConfigured()) {
-    http_response_code(503);
-    exit('Online payments are not available because PayMongo is not configured.');
+csrf_check();
+$uid = me()['id'];
+$fid = (int) ($_POST['faculty_bill_id'] ?? 0);
+if (!paymongo_configured()) {
+    error_log('[ccis] checkout blocked: PAYMONGO_SECRET_KEY is not configured');
+    flash('Online payment is not available right now. Please contact the CCIS administrator.', 'danger');
+    go('/faculty/billing.php');
 }
-
-$billId = filter_input(INPUT_POST, 'bill_id', FILTER_VALIDATE_INT);
-if (!$billId || $billId < 1) {
-    http_response_code(400);
-    exit('A valid water bill is required.');
+// Ownership first (before taking any lock): another faculty member's bill id simply does not exist for this user.
+if (!$fid || !q('SELECT 1 FROM faculty_bills WHERE id=? AND faculty_id=?', [$fid, $uid])->fetchColumn()) {
+    flash('The requested record does not exist.', 'danger');
+    go('/faculty/billing.php');
 }
-
-$userId = (int) $_SESSION['user_id'];
-$pdo->beginTransaction();
-
-$billStatement = $pdo->prepare(
-    'SELECT id, bill_number, billing_period, description, amount_due, due_date, status
-     FROM water_bills
-     WHERE id = :bill_id AND faculty_id = :faculty_id
-     LIMIT 1 FOR UPDATE'
-);
-$billStatement->execute(['bill_id' => $billId, 'faculty_id' => $userId]);
-$bill = $billStatement->fetch();
-if (!$bill) {
-    $pdo->rollBack();
-    http_response_code(404);
-    exit('Water bill not found.');
+// One checkout creation per bill at a time: stops double-clicks / two tabs from creating two payable checkouts.
+$lock = 'ccis_pay_bill_' . $fid;
+if ((int) q('SELECT GET_LOCK(?,10)', [$lock])->fetchColumn() !== 1) {
+    flash('A payment for this bill is already being started. Please wait a moment and try again.', 'warning');
+    go('/faculty/billing.php');
 }
-if ($bill['status'] === 'cancelled') {
-    $pdo->rollBack();
-    http_response_code(409);
-    exit('This water bill has been cancelled.');
-}
-
-$paidStatement = $pdo->prepare(
-    'SELECT COALESCE(SUM(amount), 0.00)
-     FROM payments WHERE bill_id = :bill_id AND status = :status'
-);
-$paidStatement->execute(['bill_id' => $billId, 'status' => 'paid']);
-$paidCents = parseNonNegativePhpAmount((string) $paidStatement->fetchColumn());
-$dueCents = parseNonNegativePhpAmount((string) $bill['amount_due']);
-$balanceCents = max(0, $dueCents - $paidCents);
-if ($balanceCents === 0) {
-    $pdo->rollBack();
-    http_response_code(409);
-    exit('This water bill has no outstanding balance.');
-}
-
-$pendingStatement = $pdo->prepare(
-    'SELECT payment_reference
-     FROM payments
-     WHERE bill_id = :bill_id AND faculty_id = :faculty_id
-       AND status IN ("pending", "processing")
-     ORDER BY created_at DESC
-     LIMIT 1'
-);
-$pendingStatement->execute(['bill_id' => $billId, 'faculty_id' => $userId]);
-if ($pendingStatement->fetch()) {
-    $pdo->rollBack();
-    redirect('../../faculty/water-bill.php?id=' . $billId . '&payment_pending=1');
-}
-
-$methodStatement = $pdo->prepare(
-    'SELECT id FROM payment_methods WHERE method_name = :method AND is_active = 1 LIMIT 1'
-);
-$methodStatement->execute(['method' => 'PayMongo']);
-$paymentMethodId = $methodStatement->fetchColumn();
-if (!$paymentMethodId) {
-    $pdo->prepare(
-        'INSERT INTO payment_methods (method_name, description, is_active)
-         VALUES (:method, :description, 1)'
-    )->execute([
-        'method' => 'PayMongo',
-        'description' => 'Online checkout via PayMongo.',
-    ]);
-    $paymentMethodId = (int) $pdo->lastInsertId();
-}
-
-$reference = 'CCIS-' . date('Y') . '-' . strtoupper(bin2hex(random_bytes(6)));
-$amount = amountFromMinorUnits($balanceCents);
-$pdo->prepare(
-    'INSERT INTO payments
-        (bill_id, user_id, payment_method_id, amount_paid, transaction_reference,
-         payment_status, payment_date, payment_reference, faculty_id, amount,
-         currency, gateway, payment_method, status, verification_status)
-     VALUES
-        (:bill_id, :user_id, :method_id, :legacy_amount, :reference,
-         "pending", CURRENT_TIMESTAMP, :payment_reference, :faculty_id, :amount,
-         "PHP", "paymongo", "PayMongo", "pending", "pending")'
-)->execute([
-    'bill_id' => $billId,
-    'user_id' => $userId,
-    'method_id' => $paymentMethodId,
-    'legacy_amount' => $amount,
-    'amount' => $amount,
-    'reference' => $reference,
-    'payment_reference' => $reference,
-    'faculty_id' => $userId,
-]);
-$paymentId = (int) $pdo->lastInsertId();
-$pdo->commit();
-
-$baseUrl = rtrim((string) (getenv('APP_URL') ?: ''), '/');
-$parsedBaseUrl = filter_var($baseUrl, FILTER_VALIDATE_URL) ? parse_url($baseUrl) : false;
-if ($parsedBaseUrl === false
-    || !in_array($parsedBaseUrl['scheme'] ?? '', ['http', 'https'], true)
-    || empty($parsedBaseUrl['host'])
-    || isset($parsedBaseUrl['query'])
-    || isset($parsedBaseUrl['fragment'])
+$release = fn() => q('SELECT RELEASE_LOCK(?)', [$lock]);
+// Settle or expire any earlier attempt first, so only one checkout can ever be payable per bill.
+foreach (
+    q("SELECT id FROM payments WHERE faculty_bill_id=? AND faculty_id=? AND status='pending'", [
+        $fid,
+        $uid,
+    ])->fetchAll()
+    as $o
 ) {
-    $pdo->prepare(
-        'UPDATE payments SET status = "failed", payment_status = "failed",
-             verification_status = "failed", gateway_status = "invalid_app_url"
-         WHERE id = :id AND status = "pending"'
-    )->execute(['id' => $paymentId]);
-    throw new RuntimeException('APP_URL must be a valid base HTTP or HTTPS URL.');
-}
-
-$successUrl = $baseUrl . '/faculty/payment-return.php?reference=' . rawurlencode($reference);
-$cancelUrl = $baseUrl . '/faculty/payment-return.php?reference=' . rawurlencode($reference) . '&result=cancelled';
-$gateway = new PayMongoGateway();
-
-try {
-    $checkout = $gateway->createCheckout([
-        'amount' => $amount,
-        'reference' => $reference,
-        'description' => 'Water contribution ' . $bill['billing_period'],
-        'success_url' => $successUrl,
-        'cancel_url' => $cancelUrl,
-        'metadata' => [
-            'payment_reference' => $reference,
-            'bill_id' => (string) $billId,
-        ],
-    ]);
-
-    $pdo->prepare(
-        'UPDATE payments SET gateway_checkout_id = :checkout_id,
-             gateway_checkout_url = :checkout_url, gateway_status = :gateway_status
-         WHERE id = :id AND status = "pending"'
-    )->execute([
-        'checkout_id' => $checkout['transaction_id'],
-        'checkout_url' => $checkout['redirect_url'],
-        'gateway_status' => 'checkout_created',
-        'id' => $paymentId,
-    ]);
-    redirect($checkout['redirect_url']);
-} catch (RuntimeException $exception) {
-    $uncertain = str_starts_with($exception->getMessage(), 'PayMongo checkout request failed:');
-    $newStatus = $uncertain ? 'processing' : 'failed';
-    $verificationStatus = $uncertain ? 'manual_review' : 'failed';
-    $gatewayStatus = $uncertain ? 'checkout_request_uncertain' : 'checkout_creation_failed';
-
-    $pdo->prepare(
-        'UPDATE payments SET status = :status, payment_status = :legacy_status,
-             verification_status = :verification_status, gateway_status = :gateway_status
-         WHERE id = :id AND status = "pending"'
-    )->execute([
-        'status' => $newStatus,
-        'legacy_status' => $uncertain ? 'processing' : 'failed',
-        'verification_status' => $verificationStatus,
-        'gateway_status' => $gatewayStatus,
-        'id' => $paymentId,
-    ]);
-    error_log('PayMongo checkout creation failed for ' . $reference . ': ' . $exception->getMessage());
-
-    if ($uncertain) {
-        http_response_code(503);
-        exit('The payment provider response was uncertain. This transaction is held for reconciliation; do not submit another payment. Contact an administrator.');
+    if (!finalize_payment($o['id'])) {
+        cancel_pending_payment($o['id']);
     }
-
-    redirect('../../faculty/water-bill.php?id=' . $billId . '&payment_error=checkout_unavailable');
 }
+refresh_bills($fid);
+// Ownership is part of the query: another faculty member's bill simply does not exist for this user.
+$b = q(
+    'SELECT fb.*,wb.billing_period FROM faculty_bills fb JOIN water_bills wb ON wb.id=fb.water_bill_id WHERE fb.id=? AND fb.faculty_id=?',
+    [$fid, $uid],
+)->fetch();
+if (!$b) {
+    $release();
+    flash('The requested record does not exist.', 'danger');
+    go('/faculty/billing.php');
+}
+if ($b['balance'] <= 0) {
+    $release();
+    flash('This bill has already been paid.', 'warning');
+    go('/faculty/billing.php');
+}
+if (
+    (int) q("SELECT COUNT(*) FROM payments WHERE faculty_bill_id=? AND created_at>NOW()-INTERVAL 1 HOUR", [$fid])->fetchColumn() >= 5
+) {
+    $release(); // abuse guard: at most 5 checkout attempts per bill per hour
+    flash('Too many payment attempts for this bill. Please wait a while and try again.', 'warning');
+    go('/faculty/billing.php');
+}
+$amount = round((float) $b['balance'], 2); // always from the database, never from the browser
+if ($amount < 20) {
+    $release();
+    flash(
+        'Online payment requires a minimum of ₱20.00. Please contact the CCIS administrator to settle this balance.',
+        'warning',
+    );
+    go('/faculty/billing.php');
+}
+$ref = 'CCIS-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(4)));
+q(
+    "INSERT INTO payments(faculty_bill_id,faculty_id,amount,payment_method,reference_number) VALUES(?,?,?,'paymongo',?)",
+    [$fid, $uid, $amount, $ref],
+);
+$pid = db()->lastInsertId();
+$app = rtrim(env('APP_URL', 'http://localhost' . BASE), '/');
+$r = pm('POST', '/checkout_sessions', [
+    'data' => [
+        'attributes' => [
+            'line_items' => [
+                [
+                    'currency' => 'PHP',
+                    'amount' => (int) round($amount * 100),
+                    'name' => 'Water Bill ' . $b['billing_period'],
+                    'quantity' => 1,
+                ],
+            ],
+            'payment_method_types' => ['gcash', 'paymaya', 'card'],
+            'reference_number' => $ref,
+            'description' => 'CCIS water utility contribution',
+            'success_url' => "$app/api/payments/success.php?ref=$ref",
+            'cancel_url' => "$app/api/payments/failed.php?ref=$ref",
+            'metadata' => ['payment_id' => (string) $pid],
+        ],
+    ],
+]);
+$url = $r['data']['attributes']['checkout_url'] ?? '';
+if (empty($r['data']['id']) || strpos($url, 'https://') !== 0) {
+    mark_payment_failed($pid); // local record only; the bill balance is untouched
+    $release();
+    log_activity('payment_failed', 'Checkout creation failed ' . $ref);
+    error_log('[ccis] checkout creation failed for ' . $ref . ': HTTP ' . ($r['_http'] ?? 0) . ' ' . ($r['_err'] ?? ''));
+    flash(pm_user_error($r), 'danger');
+    go('/faculty/billing.php');
+}
+q('UPDATE payments SET paymongo_checkout_id=? WHERE id=?', [$r['data']['id'], $pid]);
+log_activity('payment_initiated', $ref);
+$release();
+header('Location: ' . $url);
+exit();

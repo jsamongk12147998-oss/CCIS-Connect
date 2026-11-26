@@ -1,0 +1,12 @@
+# Block direct web access to secrets, SQL dumps and docs (Apache). For Nginx see README.
+Options -Indexes
+<FilesMatch "^(\.env.*|.*\.sql|.*\.md|\.gitignore)$">
+  Require all denied
+</FilesMatch>
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+</IfModule>
+ErrorDocument 403 /ccis-connect/errors/error.php?code=403
+ErrorDocument 404 /ccis-connect/errors/error.php?code=404
+ErrorDocument 500 /ccis-connect/errors/error.php?code=500

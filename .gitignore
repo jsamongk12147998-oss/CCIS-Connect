@@ -1,4 +1,7 @@
 .env
 .env.*
 !.env.example
-/vendor/
+uploads/*/*
+!uploads/*/.htaccess
+*.log
+*.zip

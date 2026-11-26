@@ -1,0 +1,316 @@
+:root {
+    --green: #20c27b;
+    --dgreen: #0b7a4b;
+    --gold: #f4d000;
+    --glass: rgba(16, 44, 40, 0.62);
+    --border: rgba(255, 255, 255, 0.28);
+}
+* {
+    box-sizing: border-box;
+}
+html,
+body {
+    margin: 0;
+    min-height: 100%;
+}
+body {
+    font-family: Poppins, system-ui, sans-serif;
+    color: #fff;
+    background: #0a2a2e;
+}
+.bg {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background:
+        linear-gradient(rgba(6, 28, 34, 0.55), rgba(6, 28, 34, 0.78)),
+        url(../images/umak-campus.jpg) center/cover no-repeat #0c3a3a;
+}
+.top {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 20px 36px;
+}
+.top img {
+    width: 62px;
+    height: 62px;
+    border-radius: 50%;
+}
+.top span {
+    font-size: 1.25rem;
+    letter-spacing: 0.5px;
+}
+.top i {
+    width: 1px;
+    height: 34px;
+    background: #fff8;
+}
+.top b {
+    font-size: 1.15rem;
+}
+.stage {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 40px;
+    max-width: 1300px;
+    margin: 0 auto;
+    padding: 10px 60px 40px;
+    min-height: calc(100vh - 104px);
+}
+.brand {
+    max-width: 520px;
+    animation: fade 0.9s both;
+}
+.logo {
+    width: 220px;
+    height: 220px;
+    display: block;
+    margin-bottom: 22px;
+    filter: drop-shadow(0 6px 18px #0008);
+}
+h1 {
+    font-size: 3rem;
+    line-height: 1.05;
+    margin: 0;
+    font-weight: 700;
+}
+h1 em {
+    font-style: normal;
+    color: var(--green);
+}
+.bar {
+    width: 140px;
+    height: 3px;
+    background: var(--green);
+    margin: 18px 0;
+}
+h2 {
+    font-size: 1.1rem;
+    font-weight: 500;
+    margin: 0 0 12px;
+}
+.brand p {
+    font-size: 0.85rem;
+    line-height: 1.6;
+    opacity: 0.9;
+    max-width: 400px;
+}
+.tag {
+    margin-top: 30px;
+    font-size: 1.9rem;
+    line-height: 1;
+    font-weight: 500;
+}
+.tag strong {
+    font-weight: 700;
+}
+.tag small {
+    display: block;
+    font-size: 0.85rem;
+    margin-top: 14px;
+    font-weight: 500;
+}
+.glass {
+    width: 100%;
+    max-width: 530px;
+    padding: 44px 40px 26px;
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    box-shadow: 0 20px 50px #0006;
+    animation: fade 0.8s 0.15s both;
+}
+.glass h3 {
+    font-size: 2.1rem;
+    margin: 0;
+}
+.sub {
+    margin: 6px 0 26px;
+    font-size: 0.95rem;
+}
+.err {
+    background: rgba(220, 53, 69, 0.25);
+    border: 1px solid rgba(255, 120, 130, 0.6);
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 0.85rem;
+    margin: -10px 0 18px;
+}
+.fld {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 56px;
+    padding: 0 16px;
+    margin-bottom: 18px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.18);
+    transition: 0.2s;
+}
+.fld:focus-within {
+    border-color: var(--green);
+    box-shadow: 0 0 0 3px rgba(32, 194, 123, 0.25);
+}
+.fld input {
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: 0;
+    outline: 0;
+    color: #fff;
+    font: inherit;
+    font-size: 0.95rem;
+}
+.fld input::placeholder {
+    color: #fffb;
+}
+.fld i,
+#eye {
+    color: #fff;
+    opacity: 0.85;
+}
+#eye {
+    background: none;
+    border: 0;
+    cursor: pointer;
+    font-size: 1rem;
+}
+.row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.85rem;
+    margin: 6px 0 22px;
+}
+.row a {
+    color: #3ddc97;
+    text-decoration: none;
+    font-weight: 500;
+}
+.chk {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    cursor: pointer;
+}
+.chk input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--green);
+}
+.go {
+    width: 100%;
+    height: 58px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--green);
+    color: #fff;
+    font: 600 1.1rem Poppins;
+    cursor: pointer;
+    transition: 0.2s;
+}
+.go:hover {
+    background: #17a865;
+    transform: translateY(-1px);
+    box-shadow: 0 8px 20px #0005;
+}
+.go:disabled {
+    opacity: 0.75;
+    cursor: wait;
+    transform: none;
+}
+.spin {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    border: 3px solid #fff5;
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: sp 0.7s linear infinite;
+    vertical-align: -3px;
+    margin-right: 8px;
+}
+.div {
+    margin: 26px 0 18px;
+    text-align: center;
+    font-size: 0.72rem;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.div:before,
+.div:after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: #fff4;
+}
+.foot {
+    text-align: center;
+    font-size: 0.72rem;
+}
+@keyframes fade {
+    from {
+        opacity: 0;
+        transform: translateY(14px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+@keyframes sp {
+    to {
+        transform: rotate(360deg);
+    }
+}
+@media (max-width: 991px) {
+    .stage {
+        flex-direction: column;
+        padding: 10px 24px 40px;
+        text-align: center;
+        gap: 28px;
+    }
+    .brand {
+        max-width: none;
+    }
+    .brand p,
+    .bar {
+        margin-left: auto;
+        margin-right: auto;
+    }
+    .logo {
+        margin: 0 auto 16px;
+        width: 160px;
+        height: 160px;
+    }
+    h1 {
+        font-size: 2.3rem;
+    }
+    .tag {
+        font-size: 1.4rem;
+    }
+    .top {
+        padding: 14px 18px;
+    }
+    .top span {
+        font-size: 0.95rem;
+    }
+}
+@media (max-width: 480px) {
+    .glass {
+        padding: 30px 20px 20px;
+    }
+    .top i,
+    .top b {
+        display: none;
+    }
+    h1 {
+        font-size: 2rem;
+    }
+}

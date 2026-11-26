@@ -1,0 +1,15 @@
+{
+    "name": "ccis/connect",
+    "description": "CCIS Connect - University of Makati CCIS faculty platform",
+    "type": "project",
+    "require": {
+        "php": "^8.2",
+        "ext-curl": "*",
+        "ext-mbstring": "*",
+        "ext-pdo": "*",
+        "ext-sodium": "*",
+        "chillerlan/php-authenticator": "^5.4",
+        "chillerlan/php-qrcode": "^5.0",
+        "phpmailer/phpmailer": "^6.10"
+    }
+}
